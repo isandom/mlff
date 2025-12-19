@@ -54,8 +54,8 @@ def graph_to_batch_fn(graph: jraph.GraphsTuple):
         dipole_vec=graph.globals.get('dipole_vec'),
         hirshfeld_ratios=graph.nodes.get('hirshfeld_ratios'),
         cell_per_atom=graph.nodes.get('cell_per_atom'),  # Per-atom cell for batching
-        idx_i_lr=graph.idx_i_lr,
-        idx_j_lr=graph.idx_j_lr,
+        idx_i_lr=getattr(graph, 'idx_i_lr', None),
+        idx_j_lr=getattr(graph, 'idx_j_lr', None),
         edge_mask_lr=getattr(graph, 'edge_mask_lr', None),  # Extract LR mask if present
         theory_level=graph.globals.get('theory_level'),
         theory_mask=graph.globals.get('theory_mask'),
