@@ -240,6 +240,11 @@ class GeometryEmbedSparse(BaseSubModule):
 
         # Radial cutoff function.
         cut = self.cut_fn(d_ij)  # shape: (num_pairs)
+        
+        # Apply edge mask if present (handles padding)
+        edge_mask = inputs.get('edge_mask')
+        if edge_mask is not None:
+             cut = cut * edge_mask
 
         # Normalized distance vectors.
         unit_r_ij = safe_mask(mask=jnp.expand_dims(d_ij, axis=-1) > 0,
