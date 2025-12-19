@@ -210,13 +210,45 @@ class GeometryEmbedSparse(BaseSubModule):
                         lambda i, j: positions[j] - positions[i]
                     )(idx_i_lr, idx_j_lr)  # (num_pairs_lr, 3)
                 else:
-                    logging.warning(
-                        'The use of long range indices with PBCs has not been tested thoroughly yet, so use with care!'
-                    )
-                    r_ij_lr = jax.vmap(
-                        #lambda i, j: (positions[j] - positions[i]) % jnp.diag(cell[i])
-                        lambda i, j: positions[j] - positions[i] - jnp.round((positions[j] - positions[i]) @ jnp.linalg.inv(cell[i])) @ cell[i]
-                    )(idx_i_lr, idx_j_lr)  # (num_pairs_lr, 3)
+                    # Use cell_offset_lr if available (computed by driver)
+                    cell_offsets_lr = inputs.get('cell_offset_lr')
+                    cell_per_atom = inputs.get('cell_per_atom')
+                    
+                    if cell_offsets_lr is not None and cell_per_atom is not None:
+                        # Preferred path: use pre-computed offsets
+                        # First compute raw displacement
+                        r_ij_lr_raw = jax.vmap(
+                            lambda i, j: positions[j] - positions[i]
+                        )(idx_i_lr, idx_j_lr)  # (num_pairs_lr, 3)
+                        
+                        # Get per-LR-edge cell from cell_per_atom (indexed by atom)
+                        cell_lr = cell_per_atom[idx_i_lr]  # (num_pairs_lr, 3, 3)
+                        
+                        # Apply cell offsets
+                        r_ij_lr = r_ij_lr_raw + jnp.einsum('ni,nij->nj', 
+                                                           cell_offsets_lr.astype(r_ij_lr_raw.dtype), 
+                                                           cell_lr)
+                    else:
+                        # Fallback: compute MIC on the fly using cell_per_atom
+                        logging.warning(
+                            'cell_offset_lr not provided, using on-the-fly MIC calculation for LR edges.'
+                        )
+                        if cell_per_atom is not None:
+                            r_ij_lr = jax.vmap(
+                                lambda i, j: positions[j] - positions[i] - jnp.round(
+                                    (positions[j] - positions[i]) @ jnp.linalg.inv(cell_per_atom[i])
+                                ) @ cell_per_atom[i]
+                            )(idx_i_lr, idx_j_lr)
+                        else:
+                            # Last resort: use first cell for all (may be inaccurate for batched)
+                            logging.warning(
+                                'cell_per_atom not available, LR PBC may be incorrect!'
+                            )
+                            r_ij_lr = jax.vmap(
+                                lambda i, j: positions[j] - positions[i] - jnp.round(
+                                    (positions[j] - positions[i]) @ jnp.linalg.inv(cell[0])
+                                ) @ cell[0]
+                            )(idx_i_lr, idx_j_lr)
 
         # Here it is assumed that PBC (if present) have already been respected in displacement calculation.
         elif self.input_convention == 'displacements':
