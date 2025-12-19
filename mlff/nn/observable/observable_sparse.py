@@ -548,8 +548,20 @@ def mixing_rules(
     alpha_j = jnp.asarray(jnp.take(alphas, atomic_number_j, axis=0), dtype=dtype) * hirshfeld_ratio_j
     C6_j = jnp.asarray(jnp.take(C6_coef, atomic_number_j, axis=0), dtype=dtype) * jnp.square(hirshfeld_ratio_j)
 
-    alpha_ij = (alpha_i + alpha_j) / 2
-    C6_ij = 2 * C6_i * C6_j * alpha_j * alpha_i / (alpha_i ** 2 * C6_j + alpha_j ** 2 * C6_i)
+    alpha_ij_raw = (alpha_i + alpha_j) / 2
+    
+    # Safe division: avoid NaN when denominator is zero (e.g., padded edges)
+    denominator = alpha_i ** 2 * C6_j + alpha_j ** 2 * C6_i
+    numerator = 2 * C6_i * C6_j * alpha_j * alpha_i
+    
+    # Detect padded edges: denominator = 0 means both alpha and C6 are zero
+    is_padded = denominator == 0
+    
+    # For padded edges:
+    # - C6_ij = 0 (so energy contribution is zero)
+    # - alpha_ij = 1.0 (safe non-zero to prevent p=0 in dispersion damping)
+    C6_ij = jnp.where(is_padded, 0.0, numerator / denominator)
+    alpha_ij = jnp.where(is_padded, 1.0, alpha_ij_raw)
 
     return alpha_ij, C6_ij
 
@@ -898,6 +910,12 @@ class ElectrostaticEnergySparse(BaseSubModule):
         idx_i_lr = inputs['idx_i_lr']
         idx_j_lr = inputs['idx_j_lr']
         d_ij_lr = inputs['d_ij_lr']
+        
+        # Apply safety mask to d_ij_lr explicitly here as well
+        edge_mask_lr = inputs.get('edge_mask_lr')
+        if edge_mask_lr is not None:
+             d_ij_lr = jnp.where(edge_mask_lr > 0.5, d_ij_lr, 10.0)
+            
         k_smearing = inputs.get('k_smearing',None)
         no_sigma = inputs.get('no_sigma',None)
 
@@ -977,6 +995,10 @@ class ElectrostaticEnergySparse(BaseSubModule):
                 cutoff=None,
                 neighborlist_format=self.neighborlist_format
             )            
+
+        edge_mask_lr = inputs.get('edge_mask_lr')
+        if edge_mask_lr is not None:
+             atomic_electrostatic_energy_ij = atomic_electrostatic_energy_ij * edge_mask_lr
 
         # Calculate electrostatic atomic energies via summing over long-range neighbors
         atomic_electrostatic_energy = segment_sum(
@@ -1100,10 +1122,17 @@ class DispersionEnergySparse(nn.Module):
         # Use cubic fit for gamma
         gamma_ij = gamma_cubic_fit(alpha_ij)
 
+        # Apply safety mask to d_ij_lr to prevent singularities (R=0) in padded edges
+        edge_mask_lr = inputs.get('edge_mask_lr')
+        d_ij_safe = d_ij_lr
+        if edge_mask_lr is not None:
+             # Set padded distances to 10.0 Bohr (arbitrary safe) to avoid 0/0 or overflow
+             d_ij_safe = jnp.where(edge_mask_lr > 0.5, d_ij_lr, 10.0)
+
         # Get dispersion energy, positions are converted to to a.u.
         if no_sigma is not None:
             dispersion_energy_ij = vdw_QDO_disp_damp_nosigma(
-            d_ij_lr / jnp.asarray(Bohr, dtype=input_dtype),
+            d_ij_safe / jnp.asarray(Bohr, dtype=input_dtype),
             gamma_ij,
             C6_ij,
             alpha_ij,
@@ -1112,7 +1141,7 @@ class DispersionEnergySparse(nn.Module):
             )
         else:
             dispersion_energy_ij = vdw_QDO_disp_damp(
-            d_ij_lr / jnp.asarray(Bohr, dtype=input_dtype),
+            d_ij_safe / jnp.asarray(Bohr, dtype=input_dtype),
             gamma_ij,
             C6_ij,
             alpha_ij,
@@ -1136,6 +1165,10 @@ class DispersionEnergySparse(nn.Module):
             )
 
             dispersion_energy_ij = safe_scale(dispersion_energy_ij, w, 0.)
+
+        edge_mask_lr = inputs.get('edge_mask_lr')
+        if edge_mask_lr is not None:
+             dispersion_energy_ij = dispersion_energy_ij * edge_mask_lr
 
         atomic_dispersion_energy = segment_sum(
             dispersion_energy_ij,
