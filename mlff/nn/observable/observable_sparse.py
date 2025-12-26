@@ -900,6 +900,8 @@ class ElectrostaticEnergySparse(BaseSubModule):
         d_ij_lr = inputs['d_ij_lr']
         k_smearing = inputs.get('k_smearing',None)
         no_sigma = inputs.get('no_sigma',None)
+        # Get edge mask for LR edges (handles padding from PIMD drivers)
+        edge_mask_lr = inputs.get('edge_mask_lr')  # (num_pairs_lr) or None
 
         # Calculate partial charges
         partial_charges = inputs.get('partial_charges')
@@ -977,6 +979,10 @@ class ElectrostaticEnergySparse(BaseSubModule):
                 cutoff=None,
                 neighborlist_format=self.neighborlist_format
             )            
+
+        # Apply edge_mask_lr if provided (critical for PIMD padding)
+        if edge_mask_lr is not None:
+            atomic_electrostatic_energy_ij = safe_scale(atomic_electrostatic_energy_ij, edge_mask_lr, 0.)
 
         # Calculate electrostatic atomic energies via summing over long-range neighbors
         atomic_electrostatic_energy = segment_sum(
@@ -1077,6 +1083,8 @@ class DispersionEnergySparse(nn.Module):
         idx_j_lr = inputs['idx_j_lr']
         d_ij_lr = inputs['d_ij_lr']
         no_sigma = inputs.get('no_sigma',None)
+        # Get edge mask for LR edges (handles padding from PIMD drivers)
+        edge_mask_lr = inputs.get('edge_mask_lr')  # (num_pairs_lr) or None
 
         # Determine input dtype
         input_dtype = d_ij_lr.dtype
@@ -1119,6 +1127,10 @@ class DispersionEnergySparse(nn.Module):
             jnp.asarray(self.dispersion_energy_scale, dtype=input_dtype),
             self.neighborlist_format
             )
+
+        # Apply edge_mask_lr if provided (critical for PIMD padding)
+        if edge_mask_lr is not None:
+            dispersion_energy_ij = safe_scale(dispersion_energy_ij, edge_mask_lr, 0.)
 
         # If long-range cutoff is given, one needs to damp dispersion smoothly to zero at cutoff_lr.
         if self.cutoff_lr is not None:

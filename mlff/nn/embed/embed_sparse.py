@@ -173,9 +173,11 @@ class GeometryEmbedSparse(BaseSubModule):
         idx_j = inputs['idx_j']  # shape: (num_pairs)
         idx_i_lr = inputs.get('idx_i_lr')  # shape: (num_pairs_lr)
         idx_j_lr = inputs.get('idx_j_lr')  # shape: (num_pairs_lr)
-        cell = inputs.get('cell')  # shape: (num_graphs, 3, 3)
+        cell = inputs.get('cell')  # shape: (num_pairs, 3, 3) - broadcasted for SR edges
         cell_offsets = inputs.get('cell_offset')  # shape: (num_pairs, 3)
-        #cell_offsets_lr = inputs.get('cell_offset_lr')  # shape: (num_pairs, 3)
+        # LR PBC support: cell_lr must be broadcasted to (num_pairs_lr, 3, 3) by the caller
+        cell_offsets_lr = inputs.get('cell_offset_lr')  # shape: (num_pairs_lr, 3)
+        cell_lr = inputs.get('cell_lr')  # shape: (num_pairs_lr, 3, 3) - NEW for PIMD drivers
 
         if self.input_convention == 'positions':
             positions = inputs['positions']  # (N, 3)
@@ -205,18 +207,18 @@ class GeometryEmbedSparse(BaseSubModule):
 
             # Calculate pairwise distance vectors on long range indices.
             if long_range_indices_present is True:
-                if cell is None:
-                    r_ij_lr = jax.vmap(
-                        lambda i, j: positions[j] - positions[i]
-                    )(idx_i_lr, idx_j_lr)  # (num_pairs_lr, 3)
-                else:
-                    logging.warning(
-                        'The use of long range indices with PBCs has not been tested thoroughly yet, so use with care!'
-                    )
-                    r_ij_lr = jax.vmap(
-                        #lambda i, j: (positions[j] - positions[i]) % jnp.diag(cell[i])
-                        lambda i, j: positions[j] - positions[i] - jnp.round((positions[j] - positions[i]) @ jnp.linalg.inv(cell[i])) @ cell[i]
-                    )(idx_i_lr, idx_j_lr)  # (num_pairs_lr, 3)
+                # Calculate raw distance vectors first
+                r_ij_lr = jax.vmap(
+                    lambda i, j: positions[j] - positions[i]
+                )(idx_i_lr, idx_j_lr)  # (num_pairs_lr, 3)
+                
+                # Apply PBC using pre-computed offsets if available (efficient path for PIMD)
+                if cell_lr is not None and cell_offsets_lr is not None:
+                    r_ij_lr = add_cell_offsets_sparse(
+                        r_ij=r_ij_lr,
+                        cell=cell_lr,
+                        cell_offsets=cell_offsets_lr
+                    )  # shape: (num_pairs_lr, 3)
 
         # Here it is assumed that PBC (if present) have already been respected in displacement calculation.
         elif self.input_convention == 'displacements':
@@ -230,7 +232,7 @@ class GeometryEmbedSparse(BaseSubModule):
         d_ij = safe_norm(r_ij, axis=-1)  # shape : (num_pairs)
 
         if r_ij_lr is not None:
-            d_ij_lr = safe_norm(r_ij_lr, axis=-1)  # shape : (num_pairs_lr)
+            d_ij_lr = safe_norm(r_ij_lr, axis=-1, placeholder=1000)  # placeholder > cutoff to avoid 1/0
             del r_ij_lr
         else:
             d_ij_lr = None
