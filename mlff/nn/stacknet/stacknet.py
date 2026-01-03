@@ -57,8 +57,10 @@ class StackNet(nn.Module):
         quantities.update(inputs)
 
         # Initialize masks
+        # NOTE: edge_mask allows drivers to override default pair_mask for custom padding
         quantities.update(init_masks(z=inputs[self.prop_keys['atomic_type']],
-                                     idx_i=inputs['idx_i'])
+                                     idx_i=inputs['idx_i'],
+                                     edge_mask=inputs.get('edge_mask'))
                           )
 
         # Initialize the geometric quantities
@@ -126,9 +128,29 @@ class StackNet(nn.Module):
             o.reset_output_convention(output_convention=output_convention)
 
 
-def init_masks(z, idx_i):
+def init_masks(z, idx_i, edge_mask=None):
+    """Initialize masks for padding handling.
+    
+    Args:
+        z: Atomic numbers, shape (n_atoms,). Used to create point_mask.
+        idx_i: Edge center indices, shape (n_edges,). Used for default pair_mask.
+        edge_mask: Optional explicit edge mask, shape (n_edges,). If provided,
+                   overrides the default (idx_i != -1) computation. This is
+                   critical for vmap-based drivers that use n_atoms (not -1)
+                   as the padding sentinel for invalid edges.
+    
+    Returns:
+        Dict with 'point_mask' and 'pair_mask' arrays.
+    """
     point_mask = (z != 0).astype(jnp.float32)  # shape: (n)
-    pair_mask = (idx_i != -1).astype(jnp.float32)  # shape: (n_pairs)
+    
+    if edge_mask is not None:
+        # Use driver-provided mask (handles n_atoms padding correctly)
+        pair_mask = edge_mask
+    else:
+        # Legacy behavior: assume -1 marks invalid edges (jraph convention)
+        pair_mask = (idx_i != -1).astype(jnp.float32)  # shape: (n_pairs)
+    
     return {'point_mask': point_mask, 'pair_mask': pair_mask}
 
 
