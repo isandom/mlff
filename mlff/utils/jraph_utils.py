@@ -52,6 +52,7 @@ def graph_to_batch_fn(graph: jraph.GraphsTuple):
         total_charge=graph.globals.get('total_charge'),
         dipole_vec=graph.globals.get('dipole_vec'),
         hirshfeld_ratios=graph.nodes.get('hirshfeld_ratios'),
+        partial_charges=graph.nodes.get('partial_charges'),
         idx_i_lr=graph.idx_i_lr,
         idx_j_lr=graph.idx_j_lr,
         theory_level=graph.globals.get('theory_level'),

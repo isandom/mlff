@@ -226,7 +226,8 @@ def ASE_to_jraph(
     # Read additional properties from .info and .arrays in Atoms object.
     total_charge = mol.info.get('charge')
     multiplicity = mol.info.get('multiplicity')
-    hirshfeld_ratios = mol.arrays.get('hirsh_ratios')
+    hirshfeld_ratios = mol.arrays.get('hirshfeld_ratios', mol.arrays.get('hirsh_ratios'))
+    partial_charges = mol.arrays.get('partial_charges', mol.arrays.get('charges'))
 
     # Total charges are assumed to be zero when not specified.
     if total_charge is None:
@@ -246,6 +247,13 @@ def ASE_to_jraph(
         hirshfeld_ratios[:] = np.nan
     else:
         hirshfeld_ratios = np.array(hirshfeld_ratios).reshape(num_atoms, )
+
+    # Partial charges are set to NaN when not present.
+    if partial_charges is None:
+        partial_charges = np.empty((num_atoms, ))
+        partial_charges[:] = np.nan
+    else:
+        partial_charges = np.array(partial_charges).reshape(num_atoms, )
     
     # Initialize monomer-specific information for dimer binding energy calculations,
     # as described in the Methods section of SO3LR paper.
@@ -332,7 +340,8 @@ def ASE_to_jraph(
             "positions": positions.reshape(num_atoms, 3),
             "atomic_numbers": atomic_numbers.reshape(num_atoms),
             "forces": forces.reshape(num_atoms, 3),
-            "hirshfeld_ratios": hirshfeld_ratios.reshape(num_atoms)
+            "hirshfeld_ratios": hirshfeld_ratios.reshape(num_atoms),
+            "partial_charges": partial_charges.reshape(num_atoms)
             }
 
     return jraph.GraphsTuple(
